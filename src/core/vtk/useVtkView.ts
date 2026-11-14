@@ -6,7 +6,6 @@ import { VtkRenderWindowParentApi } from '@/src/types/vtk-types';
 import { releaseOpenGLRenderWindow } from '@/src/core/vtk/releaseRenderWindow';
 import { deleteInteractor } from '@/src/core/vtk/deleteInteractor';
 import { batchForNextTask } from '@/src/utils/batchForNextTask';
-import { logError } from '@/src/utils/loggers';
 import vtkRenderWindow from '@kitware/vtk.js/Rendering/Core/RenderWindow';
 import vtkRenderWindowInteractor from '@kitware/vtk.js/Rendering/Core/RenderWindowInteractor';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
@@ -90,14 +89,12 @@ export function useWidgetManager(renderer: vtkRenderer) {
 
 type VtkViewOptions = {
   separateImageLayer?: boolean;
-  clippingBounds?: MaybeRef<Bounds>;
+  clippingBounds?: MaybeRef<Bounds | undefined>;
 };
 
 export function useVtkView(
   container: MaybeRef<Maybe<HTMLElement>>,
-  // clippingBounds is accepted but unused here; upstream's render rework
-  // (2291c735) starts applying it in setSize.
-  { separateImageLayer = false }: VtkViewOptions = {}
+  { separateImageLayer = false, clippingBounds }: VtkViewOptions = {}
 ): View {
   const parent = inject(VtkRenderWindowParentContext, null);
   const renderer = vtkRenderer.newInstance();
@@ -154,63 +151,31 @@ export function useVtkView(
   // widget manager
   const widgetManager = useWidgetManager(renderer);
 
-  // PMT-PATCH(render-interlock): we still draw through
-  // renderWindow.render() -> interactor.render() -> forceRender(), which sets
-  // vtk's render re-entrancy flag and clears it only when the traversal
-  // returns. A scene that throws mid-traversal (a mapper holding a released
-  // image, say) therefore leaves the interactor convinced a render is in
-  // flight and silently dropping every later one: the view stops updating for
-  // the rest of the session. Release the flag on failure and keep drawing.
-  // Upstream dropped this render path in 2291c735 ("render each view at most
-  // once per frame": enableRender: false + traverseAllPasses), so on merging
-  // that change delete this block and restore the two call sites below.
-  let renderFailureReported = false;
-
-  const renderScene = (renderTarget: vtkRenderWindow) => {
-    try {
-      widgetManager.renderWidgets();
-      renderTarget.render();
-    } catch (error) {
-      const rwInteractor = renderTarget.getInteractor();
-      const state = rwInteractor?.get('inRender') as
-        | { inRender?: boolean }
-        | undefined;
-      if (state?.inRender) rwInteractor?.set({ inRender: false }, true);
-
-      if (!renderFailureReported) {
-        renderFailureReported = true;
-        logError(error);
-      }
-    }
-  };
-
   // render API
-  const deferredRender = batchForNextTask(() => {
-    // A batch can be scheduled while the scope is being torn down (render
-    // events fire from GL cleanup and from removing the child window). Do not
-    // touch the scene graph once disposal has deleted its nodes.
-    if (disposed) return;
+  const render = () => {
     // don't need to re-render during animation
     if (interactor.isAnimating()) return;
-    renderScene(renderWindow); // PMT-PATCH(render-interlock)
-  });
-
-  const immediateRender = () => {
-    if (disposed) return;
-    if (interactor.isAnimating()) return;
-    // drawing our own window must not depend on the parent's traversal
-    if (parent) renderScene(parent.renderWindow); // PMT-PATCH(render-interlock)
-    renderScene(renderWindow);
+    widgetManager.renderWidgets();
+    renderWindow.render();
   };
+
+  const deferredRender = batchForNextTask(() => {
+    // Cleanup can throw before the queued render is cancelled.
+    if (disposed) return;
+    render();
+  });
 
   // requests outlive the view: vtk event handlers and promises that settle
   // after dispose has deleted the scene graph nodes a render would traverse
   const requestRender = ({ immediate } = { immediate: false }) => {
     if (disposed) return;
-    if (immediate) {
-      immediateRender();
+    if (!immediate) {
+      deferredRender();
+      return;
     }
-    deferredRender();
+    // the immediate render covers any queued one
+    deferredRender.cancel();
+    render();
   };
 
   onVTKEvent(renderer, 'onModified', () => {
@@ -224,16 +189,16 @@ export function useVtkView(
 
   // set size
   const setSize = (width: number, height: number) => {
-    if (disposed) return;
     // ensure we have a non-zero size, otherwise
     // the framebuffers might not be populated correctly
     const scaledWidth = Math.max(1, width * globalThis.devicePixelRatio);
     const scaledHeight = Math.max(1, height * globalThis.devicePixelRatio);
     renderWindowView.setSize(scaledWidth, scaledHeight);
-    renderer.resetCameraClippingRange();
+    imageRenderer.resetCameraClippingRange(unref(clippingBounds));
 
+    // Sibling views keep their own canvases, so only this view redraws, and
+    // right away because resizing cleared its canvas.
     parent?.renderWindowView.resizeFromChildRenderWindows();
-    if (parent) renderScene(parent.renderWindow); // PMT-PATCH(render-interlock)
     requestRender({ immediate: true });
   };
 
