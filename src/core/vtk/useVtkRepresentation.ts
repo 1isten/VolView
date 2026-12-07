@@ -32,9 +32,22 @@ export function useVtkRepresentation<
 
   actor.setMapper(mapper);
 
+  // PMT-PATCH(released-image-input): a mapper that keeps a released image
+  // hands vtk.js a stripped model, and both picking and rendering read its
+  // extent (`model.extent is not iterable`). Detach instead of leaving a dead
+  // reference in the scene. Upstream does not detach; drop this patch if it
+  // starts to (compare useVtkRepresentation in upstream/main).
+  const isReleased = (obj: Maybe<vtkObject>) =>
+    !!obj && typeof obj.isDeleted === 'function' && obj.isDeleted();
+
+  const detachInput = () => {
+    if (mapper.isDeleted() || mapper.getInputData() == null) return;
+    mapper.setInputData(null, 0);
+  };
+
   watchEffect((onCleanup) => {
     const data = unref(dataObject);
-    if (!data) return;
+    if (!data || isReleased(data)) return;
 
     const { renderer } = view;
     mapper.setInputData(data, 0);
@@ -43,6 +56,7 @@ export function useVtkRepresentation<
 
     onCleanup(() => {
       renderer.removeActor(actor);
+      detachInput(); // PMT-PATCH(released-image-input)
     });
   });
 

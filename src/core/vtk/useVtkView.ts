@@ -6,6 +6,7 @@ import { VtkRenderWindowParentApi } from '@/src/types/vtk-types';
 import { releaseOpenGLRenderWindow } from '@/src/core/vtk/releaseRenderWindow';
 import { deleteInteractor } from '@/src/core/vtk/deleteInteractor';
 import { batchForNextTask } from '@/src/utils/batchForNextTask';
+import { logError } from '@/src/utils/loggers';
 import vtkRenderWindow from '@kitware/vtk.js/Rendering/Core/RenderWindow';
 import vtkRenderWindowInteractor from '@kitware/vtk.js/Rendering/Core/RenderWindowInteractor';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
@@ -94,7 +95,9 @@ type VtkViewOptions = {
 
 export function useVtkView(
   container: MaybeRef<Maybe<HTMLElement>>,
-  { separateImageLayer = false, clippingBounds }: VtkViewOptions = {}
+  // clippingBounds is accepted but unused here; upstream's render rework
+  // (2291c735) starts applying it in setSize.
+  { separateImageLayer = false }: VtkViewOptions = {}
 ): View {
   const parent = inject(VtkRenderWindowParentContext, null);
   const renderer = vtkRenderer.newInstance();
@@ -151,6 +154,36 @@ export function useVtkView(
   // widget manager
   const widgetManager = useWidgetManager(renderer);
 
+  // PMT-PATCH(render-interlock): we still draw through
+  // renderWindow.render() -> interactor.render() -> forceRender(), which sets
+  // vtk's render re-entrancy flag and clears it only when the traversal
+  // returns. A scene that throws mid-traversal (a mapper holding a released
+  // image, say) therefore leaves the interactor convinced a render is in
+  // flight and silently dropping every later one: the view stops updating for
+  // the rest of the session. Release the flag on failure and keep drawing.
+  // Upstream dropped this render path in 2291c735 ("render each view at most
+  // once per frame": enableRender: false + traverseAllPasses), so on merging
+  // that change delete this block and restore the two call sites below.
+  let renderFailureReported = false;
+
+  const renderScene = (renderTarget: vtkRenderWindow) => {
+    try {
+      widgetManager.renderWidgets();
+      renderTarget.render();
+    } catch (error) {
+      const rwInteractor = renderTarget.getInteractor();
+      const state = rwInteractor?.get('inRender') as
+        | { inRender?: boolean }
+        | undefined;
+      if (state?.inRender) rwInteractor?.set({ inRender: false }, true);
+
+      if (!renderFailureReported) {
+        renderFailureReported = true;
+        logError(error);
+      }
+    }
+  };
+
   // render API
   const deferredRender = batchForNextTask(() => {
     // A batch can be scheduled while the scope is being torn down (render
@@ -159,15 +192,15 @@ export function useVtkView(
     if (disposed) return;
     // don't need to re-render during animation
     if (interactor.isAnimating()) return;
-    widgetManager.renderWidgets();
-    renderWindow.render();
+    renderScene(renderWindow); // PMT-PATCH(render-interlock)
   });
 
   const immediateRender = () => {
     if (disposed) return;
     if (interactor.isAnimating()) return;
-    parent?.renderWindow.render();
-    renderWindow.render();
+    // drawing our own window must not depend on the parent's traversal
+    if (parent) renderScene(parent.renderWindow); // PMT-PATCH(render-interlock)
+    renderScene(renderWindow);
   };
 
   // requests outlive the view: vtk event handlers and promises that settle
@@ -200,7 +233,7 @@ export function useVtkView(
     renderer.resetCameraClippingRange();
 
     parent?.renderWindowView.resizeFromChildRenderWindows();
-    parent?.renderWindow.render();
+    if (parent) renderScene(parent.renderWindow); // PMT-PATCH(render-interlock)
     requestRender({ immediate: true });
   };
 

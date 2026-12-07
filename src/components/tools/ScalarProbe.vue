@@ -86,18 +86,49 @@ const pointPicker = (props.createPicker ?? vtkPointPicker.newInstance)();
 pointPicker.setPickFromList(true);
 onScopeDispose(() => pointPicker.delete());
 
+// PMT-PATCH(stale-image-pick): upstream still hands the picker the base actor
+// unconditionally. A pick starts by reading the mapper input's bounds, and
+// vtk.js throws `model.extent is not iterable` once that image was released
+// (delete() leaves the getters without a model), which escapes the mouse-move
+// handler. Skip a released pick target, and stop picking until the image
+// changes so a broken one cannot throw on every mouse move.
+// Remove once upstream guards its pick (check ScalarProbe in upstream/main).
+let pickTargetsDropped = false;
+
+const pickTargetIsReleased = () =>
+  !!baseRep.value?.mapper?.getInputData?.()?.isDeleted?.();
+
+const dropPickTargets = () => {
+  pointPicker.setPickList([]);
+};
+
 watch(
-  () => baseRep.value?.actor,
-  (actor) => {
-    pointPicker.setPickList(actor ? [actor] : []);
+  [() => baseRep.value?.actor, currentImageData],
+  () => {
+    pickTargetsDropped = false;
+    pointPicker.setPickList(baseRep.value?.actor ? [baseRep.value.actor] : []);
   },
   { immediate: true }
 );
 
 const getImageSamples = (x: number, y: number) => {
-  if (!currentImageData.value) return undefined;
+  if (!currentImageData.value || pickTargetsDropped) return undefined;
 
-  pointPicker.pick([x, y, 1.0], view.renderer);
+  if (pickTargetIsReleased()) {
+    dropPickTargets();
+    return undefined;
+  }
+
+  try {
+    pointPicker.pick([x, y, 1.0], view.renderer);
+  } catch (error) {
+    // PMT-PATCH(stale-image-pick): see above; keep the view alive and quiet
+    // until the image changes.
+    pickTargetsDropped = true;
+    dropPickTargets();
+    console.warn('[ScalarProbe] picking failed', error);
+    return undefined;
+  }
   if (pointPicker.getActors().length === 0) return undefined;
 
   // Get world position from the picked point (in base image space)

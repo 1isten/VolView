@@ -2,6 +2,9 @@ import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { h, nextTick, ref } from 'vue';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import ScalarProbe from '@/src/components/tools/ScalarProbe.vue';
 import ProbeView from '@/src/components/ProbeView.vue';
 import { VtkViewContext } from '@/src/components/vtk/context';
@@ -16,15 +19,39 @@ import {
 
 enableAutoUnmount(afterEach);
 
-const mountProbe = () => {
+type CreatePicker = NonNullable<
+  InstanceType<typeof ScalarProbe>['$props']['createPicker']
+>;
+
+/** A mapper holding a live one-line image, as a slice representation would. */
+const liveMapper = () => {
+  const image = vtkImageData.newInstance();
+  image.setDimensions(3, 1, 1);
+  image.getPointData().setScalars(
+    vtkDataArray.newInstance({
+      numberOfComponents: 1,
+      values: new Float32Array([1, 2, 3]),
+    })
+  );
+  const mapper = vtkImageMapper.newInstance();
+  mapper.setInputData(image);
+  return { image, mapper };
+};
+
+const mountProbe = (
+  options: {
+    mapper?: ReturnType<typeof vtkImageMapper.newInstance>;
+    pick?: () => void;
+  } = {}
+) => {
   const actor = vtkActor.newInstance();
-  const rep = { actor } as unknown as InstanceType<
+  const rep = { actor, mapper: options.mapper } as unknown as InstanceType<
     typeof ScalarProbe
   >['$props']['baseRep'];
   const picker = {
     setPickFromList: vi.fn(),
     setPickList: vi.fn(),
-    pick: vi.fn(),
+    pick: vi.fn(options.pick),
     getActors: () => [actor],
     getPointIJK: () => [1, 0, 0],
     delete: () => actor.delete(),
@@ -35,7 +62,11 @@ const mountProbe = () => {
     return { unsubscribe: () => events.delete(name) };
   };
   const wrapper = mount(ScalarProbe, {
-    props: { baseRep: rep, layerReps: [rep], createPicker: () => picker },
+    props: {
+      baseRep: rep,
+      layerReps: [rep],
+      createPicker: (() => picker) as CreatePicker,
+    },
     slots: { default: () => h(ProbeView) },
     global: {
       provide: {
@@ -56,6 +87,7 @@ const mountProbe = () => {
   });
   return {
     wrapper,
+    picker,
     move: async () => {
       events.get('move')!({ position: { x: 10, y: 20 } });
       await nextTick();
@@ -119,5 +151,49 @@ describe('ScalarProbe segment samples', () => {
     const probe = mountProbe();
     await probe.move();
     expect(probe.displayedSamples()[0]).toEqual(['Segment', '(no name)']);
+  });
+});
+
+// PMT-PATCH(stale-image-pick): the probe must not pick through a mapper whose
+// image was released, and that pick must not raise out of the mouse handler.
+describe('ScalarProbe stale pick targets', () => {
+  beforeEach(async () => {
+    activateAppPinia();
+    await seatImage('ct', {
+      name: 'CT',
+      dimensions: [3, 1, 1],
+      values: new Float32Array([-100, 42, 100]),
+    });
+  });
+
+  it('does not pick through a mapper whose image was released', async () => {
+    const { image, mapper } = liveMapper();
+    const probe = mountProbe({ mapper });
+    image.delete();
+
+    await probe.move();
+
+    expect(probe.picker.pick).not.toHaveBeenCalled();
+    expect(probe.picker.setPickList).toHaveBeenLastCalledWith([]);
+  });
+
+  it('survives a pick that throws and stops retrying until the image changes', async () => {
+    const { mapper } = liveMapper();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const probe = mountProbe({
+      mapper,
+      pick: () => {
+        throw new TypeError('model.extent is not iterable');
+      },
+    });
+
+    await expect(probe.move()).resolves.toBeUndefined();
+    expect(probe.picker.setPickList).toHaveBeenLastCalledWith([]);
+
+    await probe.move();
+    expect(probe.picker.pick).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    warn.mockRestore();
   });
 });
