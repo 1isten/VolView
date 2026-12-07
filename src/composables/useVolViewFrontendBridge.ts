@@ -28,6 +28,7 @@ import type { LPSAxis } from '@/src/types/lps';
 import type { RGBAColor, Vector3 } from '@kitware/vtk.js/types';
 import { vec3 } from 'gl-matrix';
 import { distance2BetweenPoints } from '@kitware/vtk.js/Common/Core/Math';
+import { captureRenderWindowImage } from '@/src/core/vtk/captureRenderWindowImage';
 
 type BridgeEmitter = {
   emit: (event: string, payload?: any) => void;
@@ -3215,9 +3216,7 @@ export function useVolViewFrontendBridge(options: BridgeOptions) {
           && shot.sourceWidth >= 8
           && shot.sourceHeight >= 8;
         const captureWith = async (renderWindow: any, canvas?: HTMLCanvasElement) => {
-          if (!renderWindow?.captureImages) return null;
-          renderWindow.render?.();
-          const imageURL = await renderWindow.captureImages()[0];
+          const imageURL = await captureRenderWindowImage(renderWindow);
           return imageURL ? cropSnapshot(imageURL, viewID, maxW, maxH, canvas) : null;
         };
 
