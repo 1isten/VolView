@@ -119,7 +119,7 @@ export default defineComponent({
     },
   },
   setup(props) {
-    const selectedModule = ref(CoreModules[1].name);
+    const selectedModule = ref(CoreModules[0].name);
 
     const toolStore = useToolStore();
     watch(
