@@ -115,21 +115,21 @@ const { count: msgCount, badgeColor: msgBadgeColor } = useMessageBubble();
     <control-button
       size="40"
       icon="mdi-menu"
-      name="Module panel"
+      name="Module Panel"
       @click="emit('click:left-menu')"
     />
     <control-button
       v-if="false"
       size="40"
       icon="mdi-folder-open"
-      name="Open files"
+      name="Open Files"
       @click="loadUserPromptedFiles"
     />
     <control-button
       :disabled="!hasData"
       size="40"
       icon="mdi-content-save-all"
-      name="Save session"
+      name="Save Session"
       :loading="isSaving"
       @click="handleSave"
     />
