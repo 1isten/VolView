@@ -63,7 +63,21 @@ const { metadata: imageMetadata, imageData } = useImage(imageID);
 // use a detached scope so that actors can be removed from
 // the renderer before the renderer is deleted.
 const scope = effectScope(true);
-const view = scope.run(() => useVtkView(vtkContainerRef))!;
+const view = scope.run(() =>
+  useVtkView(vtkContainerRef, {
+    // A successful VTK pass is the truthful point at which a review frame
+    // can count as shown. Store selections alone also include hidden views
+    // and programmatic changes.
+    onRendered: () => {
+      const shownImageId = imageID.value;
+      if (!shownImageId) return;
+      loadDataStore.$bus.emitter?.emit('render2d', {
+        viewID: viewID.value,
+        imageID: shownImageId,
+      });
+    },
+  })
+)!;
 onUnmounted(() => {
   scope.stop();
 });

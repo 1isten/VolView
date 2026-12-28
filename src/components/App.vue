@@ -25,10 +25,17 @@
           :temporary="temporaryDrawer"
           :style="isDrawerResizing ? 'transition: none !important;' : ''"
         >
-          <module-panel
-            :left-side-bar="leftSideBar"
-            @close="leftSideBar = false"
-          />
+          <div class="review-drawer-stack">
+            <div v-if="reviewMode.state.active" class="review-panel-host">
+              <review-panel :review="reviewMode" />
+            </div>
+            <div class="review-module-host">
+              <module-panel
+                :left-side-bar="leftSideBar"
+                @close="leftSideBar = false"
+              />
+            </div>
+          </div>
         </v-navigation-drawer>
         <div
           ref="drawerResizeHandle"
@@ -147,6 +154,8 @@ import { normalize as normalizePath } from '@/src/utils/path';
 
 import { useEventBus } from '@/src/composables/useEventBus';
 import { useVolViewFrontendBridge } from '@/src/composables/useVolViewFrontendBridge';
+import ReviewPanel from '@/src/review/ReviewPanel.vue';
+import { useReviewMode } from '@/src/review/useReviewMode';
 
 export default defineComponent({
   name: 'App',
@@ -158,6 +167,7 @@ export default defineComponent({
     ModulePanel,
     PersistentOverlay,
     ControlsModal,
+    ReviewPanel,
     WelcomePage,
     AppBar,
     VtkRenderWindowParent,
@@ -361,6 +371,9 @@ export default defineComponent({
     const urlParams = readLaunchParams();
 
     const query = useUrlSearchParams();
+    const reviewSessionId =
+      new URLSearchParams(window.location.search).get('reviewSession') || '';
+    const reviewMode = useReviewMode(emitter);
     const newMetadataNameTitle = computed(() => !!query.changeTitle);
     // const layoutNameSettled = computed(() => !!query.layoutName);
     const liteMode = computed(() => query.uiMode === 'lite');
@@ -369,7 +382,8 @@ export default defineComponent({
         query.dnd === 'false' ||
         query.dnd === '0' ||
         isInsideIframe.value ||
-        hasProjectPort.value
+        hasProjectPort.value ||
+        !!reviewSessionId
     );
 
     function loadUserSelectedFiles(files?: File[]) {
@@ -391,6 +405,10 @@ export default defineComponent({
 
     onMounted(async () => {
       await authReady;
+      if (reviewSessionId) {
+        await reviewMode.start();
+        return;
+      }
       const params = urlParams as any;
       if (params.urls?.length > 0) {
         if (params.atob && params.uid) {
@@ -604,6 +622,7 @@ export default defineComponent({
       disableDnD,
       isInsideIframe,
       hasProjectPort,
+      reviewMode,
     };
   },
 });
@@ -616,6 +635,26 @@ export default defineComponent({
   width: 100%;
   height: 100%;
   position: fixed;
+}
+
+.review-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.review-panel-host {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 56vh;
+  overflow: auto;
+}
+
+.review-module-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 #left-nav {

@@ -83,11 +83,21 @@ export function useWidgetManager(renderer: vtkRenderer) {
 type VtkViewOptions = {
   separateImageLayer?: boolean;
   clippingBounds?: MaybeRef<Bounds | undefined>;
+  /**
+   * Called after a frame was drawn successfully. Review sessions use this for
+   * truthful exposure tracking; it is deliberately not tied to store changes
+   * (which also describe hidden views and programmatic selections).
+   */
+  onRendered?: () => void;
 };
 
 export function useVtkView(
   container: MaybeRef<Maybe<HTMLElement>>,
-  { separateImageLayer = false, clippingBounds }: VtkViewOptions = {}
+  {
+    separateImageLayer = false,
+    clippingBounds,
+    onRendered,
+  }: VtkViewOptions = {}
 ): View {
   const parent = inject(VtkRenderWindowParentContext, null);
   const renderer = vtkRenderer.newInstance();
@@ -160,7 +170,10 @@ export function useVtkView(
   };
   const drawPasses = () => {
     // the interactor is enabled once it has a container to draw into
-    if (interactor.getEnabled()) renderWindowView.traverseAllPasses();
+    if (interactor.getEnabled()) {
+      renderWindowView.traverseAllPasses();
+      onRendered?.();
+    }
   };
 
   let hasArea = false;
