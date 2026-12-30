@@ -497,30 +497,31 @@ h1 {
   margin-top: 3px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .unit {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
 }
 
 .unit-title {
-  flex: 0 0 46px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 1px;
   padding: 2px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
+  height: 34px;
 }
 
 .unit-title:hover:not(:disabled) {
@@ -547,6 +548,7 @@ h1 {
   border: 1px solid #1e6570;
   color: #99f6e4;
   font-weight: 700;
+  line-height: 1.15;
   font-size: 10px;
 }
 
@@ -557,11 +559,7 @@ h1 {
 }
 
 .frames {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  display: contents;
 }
 
 .frame {
@@ -569,13 +567,15 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 4px 5px;
+  padding: 0 5px;
   border-radius: 7px;
   border: 1px solid #263d56;
   background: #0a1728;
   color: #b9cbe0;
   font-size: 11px;
   cursor: pointer;
+  min-width: 0;
+  height: 34px;
 }
 
 .frame:hover:not(:disabled) {

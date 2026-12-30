@@ -28,6 +28,9 @@ import type {
 
 const REVIEW_DWELL_MS = 420;
 const PLAYBACK_DELAY_MS = 1100;
+// Nested review masks stay distinct on bright images: the editable candidate
+// gets a light fill, the retained region a stronger one, and both a thick
+// full-opacity outline.
 
 type ReviewEmitter = {
   on(event: string, handler: (payload: any) => void): unknown;
@@ -223,7 +226,7 @@ export function useReviewMode(emitter: ReviewEmitter) {
               color,
               visible: mask.visible,
               locked: !mask.editable,
-              fillOpacity: 0.34,
+              fillOpacity: mask.editable ? 0.14 : 0.55,
               outlineOpacity: 1,
             },
           ],
@@ -236,7 +239,7 @@ export function useReviewMode(emitter: ReviewEmitter) {
           color,
           visible: mask.visible,
           locked: !mask.editable,
-          fillOpacity: 0.34,
+          fillOpacity: mask.editable ? 0.14 : 0.55,
           outlineOpacity: 1,
         });
         attachments.push({
@@ -256,9 +259,9 @@ export function useReviewMode(emitter: ReviewEmitter) {
     const segmentation = segmentationStore.getSegmentationForImage(parentId);
     if (segmentation) {
       segmentationStore.updateSegmentationDisplay(segmentation.id, {
-        fillOpacity: 0.34,
+        fillOpacity: 1,
         outlineOpacity: 1,
-        outlineThickness: 2,
+        outlineThickness: 4,
       });
     }
     return attachments;
